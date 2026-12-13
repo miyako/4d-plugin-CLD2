@@ -41,10 +41,12 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn(forbidden, raw)
 
     def test_all_checkouts_sha_and_inherited_scoped_conversion_before_checkout(self):
-        files = sorted((ROOT / ".github/workflows").glob("*.yml"))
-        self.assertEqual([path.name for path in files], ["bump-version.yml", "release.yml", "test.yml"])
-        for path in files:
-            workflow = load(path.name)
+        self.assertEqual(sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml")),
+                         ["bump-version.yml", "release.yml", "test.yml",
+                          "windows-signing-canary.yml", "windows-signing-subject-probe.yml"])
+        for name in ("bump-version.yml", "release.yml", "test.yml"):
+            path = ROOT / ".github/workflows" / name
+            workflow = load(name)
             self.assertEqual(workflow["env"]["GIT_CONFIG_COUNT"], "1")
             self.assertEqual(workflow["env"]["GIT_CONFIG_KEY_0"], "core.autocrlf")
             self.assertEqual(workflow["env"]["GIT_CONFIG_VALUE_0"], "false")
@@ -55,6 +57,45 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(len(checkouts), 1)
                 self.assertEqual(checkouts[0]["with"], {
                     "ref": "${{ github.sha }}", "submodules": "recursive", "fetch-depth": "0"})
+
+    def test_signing_canary_is_nonpublishing_and_passes_same_run_artifact(self):
+        workflow = load("windows-signing-canary.yml")
+        self.assertEqual(workflow["on"], {"workflow_dispatch": {"inputs": {"sign": {
+            "description": "Invoke the shared signer after the unsigned build",
+            "type": "boolean", "default": "false", "required": "true"}}}})
+        self.assertEqual(workflow["permissions"], {})
+        self.assertEqual(workflow["env"]["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertEqual({key: workflow["env"][key] for key in
+                          ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")},
+                         {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf",
+                          "GIT_CONFIG_VALUE_0": "false"})
+        self.assertEqual(set(workflow["jobs"]), {"build", "sign"})
+        build, sign = workflow["jobs"]["build"], workflow["jobs"]["sign"]
+        self.assertEqual(build["if"], "${{ github.ref == 'refs/heads/main' && "
+                         "github.event_name == 'workflow_dispatch' }}")
+        self.assertEqual(build["permissions"], {"contents": "read"})
+        self.assertEqual(build["outputs"], {
+            "artifact-id": "${{ steps.unsigned.outputs.artifact-id }}",
+            "artifact-digest": "${{ steps.unsigned.outputs.artifact-digest }}"})
+        checkout, native_build, upload = build["steps"]
+        self.assertEqual(checkout["uses"], "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683")
+        self.assertEqual(checkout["with"], {
+            "ref": "${{ github.sha }}", "submodules": "recursive", "fetch-depth": "0",
+            "persist-credentials": "false"})
+        self.assertEqual(native_build["run"], "./.github/scripts/native.ps1")
+        self.assertEqual(upload["id"], "unsigned")
+        self.assertEqual(upload["uses"], "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")
+        self.assertEqual(upload["with"]["path"], str(native.WINDOWS))
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertEqual(sign["needs"], "build")
+        self.assertEqual(sign["if"], "${{ inputs.sign }}")
+        self.assertEqual(sign["permissions"],
+                         {"contents": "read", "actions": "read", "id-token": "write"})
+        self.assertEqual(sign["uses"], "miyako/4d-windows-signing/.github/workflows/"
+                         "sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4")
+        self.assertEqual(sign["with"], {
+            "unsigned-artifact-id": "${{ needs.build.outputs.artifact-id }}",
+            "unsigned-artifact-digest": "${{ needs.build.outputs.artifact-digest }}"})
 
     def test_original_test_trigger_topology_and_all_original_commands_exact(self):
         before, after = load("test.yml", True), load("test.yml")
