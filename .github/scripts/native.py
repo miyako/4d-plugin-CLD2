@@ -46,7 +46,8 @@ def build_generated(path):
         return True
     if re.fullmatch(r"CMakeFiles/[0-9.]+/(?:CMake(?:C|CXX)Compiler\.cmake|"
                     r"CMakeSystem\.cmake|CMakeDetermineCompilerABI_(?:C|CXX)\.bin|"
-                    r"CompilerIdC/CMakeCCompilerId\.c|CompilerIdCXX/CMakeCXXCompilerId\.cpp|"
+                    r"CompilerIdC/(?:CMakeCCompilerId\.c|apple-sdk\.c)|"
+                    r"CompilerIdCXX/(?:CMakeCXXCompilerId\.cpp|apple-sdk\.cpp)|"
                     r"CompilerId(?:C|CXX)/a\.out)", relative):
         return True
     if re.fullmatch(r"CMakeFiles/CLD2\.dir/(?:build\.make|cmake_clean\.cmake|"
