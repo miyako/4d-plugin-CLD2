@@ -48,25 +48,32 @@ Bump never tags, publishes, builds, or dispatches another workflow.
 
 ## Build
 
-Manually run **Build** on the desired source commit/ref. There are **no custom
-inputs**, tag triggers, workflow links, or default-branch-only restrictions.
-All checkouts, including the unrelated Build and Test workflow, select
-`github.sha`. Scoped inherited `core.autocrlf=false` applies **before** checkout
-and recursive dependency initialization; no host/global Git setting is changed.
+Manually run **Build** on `main`. There are **no custom inputs**, tag triggers,
+or workflow links. Other refs fail before native work: the shared signer permits
+only manual `main` callers, and there is no unsigned release fallback. All
+checkouts, including the unrelated Build and Test workflow, select `github.sha`.
+Scoped inherited `core.autocrlf=false` applies **before** checkout and recursive
+dependency initialization; no host/global Git setting is changed.
+
+Do not dispatch Build until central policy explicitly authorizes
+`.github/workflows/release.yml@refs/heads/main`. The existing canary enrollment
+does not authorize this publishing caller.
 
 Build uses one constant repository-wide cross-ref concurrency group,
 `cld2-publication`, with cancellation disabled. GitHub does not promise FIFO
 execution or preservation of all pending runs.
 
-The original topology remains version → Windows x64 Release → universal macOS
-Release, with the original CMake generators, dependencies, frameworks,
+The topology is version → Windows x64 Release → shared Windows signer →
+universal macOS Release, with the original CMake generators, dependencies, frameworks,
 deployment target 10.13, output roots, and artifact paths:
 
 * `CLD2/cmake-build`, Makefiles on macOS and the original Visual Studio generator
   on Windows; no Xcode, `Default`, `OBJROOT`, or output-root overrides.
-* Windows artifact `windows-binaries` originates from
-  `CLD2/CLD2-test/Plugins/CLD2/Contents/Windows64/CLD2.4DX`,
-  downloaded as `winbuild/CLD2.4DX`.
+* The unsigned Windows upload originates from
+  `CLD2/CLD2-test/Plugins/CLD2/Contents/Windows64/CLD2.4DX`. Its ID and
+  digest go directly to the pinned shared signer. The macOS job verifies both
+  same-run artifact IDs, ZIP digests, exact entries, receipt identities and
+  hashes before installing the signed file as `winbuild/CLD2.4DX`.
 * Final bundle: `CLD2/CLD2-test/Plugins/CLD2.bundle`, with exactly
   `Contents/Info.plist`, `Contents/MacOS/CLD2`,
   `Contents/Resources/manifest.json`, `Contents/Windows64/CLD2.4DX`,
@@ -78,11 +85,14 @@ deployment target 10.13, output roots, and artifact paths:
 the same Windows build script with pinned recursive submodules and uploads only
 `CLD2.4DX`. The `sign` input defaults to false for an unsigned build-only run.
 When explicitly enabled, it passes that upload's ID and digest to the pinned
-shared signer. It does not publish a release or change the existing Build
-workflow. Enable signing only after the exact caller and artifact have been
-enrolled in central policy; a subject-probe success alone does not grant
+shared signer. It does not publish a release. Enable signing only after the
+exact caller and artifact have been enrolled in central policy; a subject-probe
+success alone does not grant
 authorization. Inspect the returned signed artifact and evidence before
-considering release integration.
+considering release integration. When signing is enabled, a separate read-only
+macOS job exercises the same artifact verification and native build/merge
+handoff as Build. It has no Apple secrets, codesigning, notarization, or
+publication.
 
 ## Build validation
 

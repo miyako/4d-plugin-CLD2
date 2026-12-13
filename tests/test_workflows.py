@@ -1,5 +1,6 @@
 """Immutable intake comparisons constrain every native recipe and unrelated test."""
 
+import os
 import re
 import subprocess
 import unittest
@@ -31,9 +32,12 @@ class WorkflowTests(unittest.TestCase):
         for workflow in (build, bump):
             for job in workflow["jobs"].values():
                 self.assertNotIn("if", job)
-                for step in job["steps"]:
+                for step in job.get("steps", []):
                     self.assertNotIn("if", step)
-                    for forbidden in ("workflow run", "repository_dispatch", "workflow_dispatch"):
+                    forbidden_commands = ("workflow run", "repository_dispatch")
+                    if step.get("name") != "Require manual main release":
+                        forbidden_commands += ("workflow_dispatch",)
+                    for forbidden in forbidden_commands:
                         self.assertNotIn(forbidden, step.get("run", ""))
                     self.assertNotIn("${{", step.get("run", ""))
         raw = (ROOT / ".github/workflows/release.yml").read_text()
@@ -52,6 +56,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(workflow["env"]["GIT_CONFIG_VALUE_0"], "false")
             self.assertNotIn("git config --global", path.read_text())
             for job in workflow["jobs"].values():
+                if "uses" in job:
+                    continue
                 checkouts = [step for step in job["steps"] if
                              step.get("uses", "").startswith("actions/checkout@")]
                 self.assertEqual(len(checkouts), 1)
@@ -69,7 +75,7 @@ class WorkflowTests(unittest.TestCase):
                           ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")},
                          {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf",
                           "GIT_CONFIG_VALUE_0": "false"})
-        self.assertEqual(set(workflow["jobs"]), {"build", "sign"})
+        self.assertEqual(set(workflow["jobs"]), {"build", "sign", "macos-handoff"})
         build, sign = workflow["jobs"]["build"], workflow["jobs"]["sign"]
         self.assertEqual(build["if"], "${{ github.ref == 'refs/heads/main' && "
                          "github.event_name == 'workflow_dispatch' }}")
@@ -96,6 +102,59 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(sign["with"], {
             "unsigned-artifact-id": "${{ needs.build.outputs.artifact-id }}",
             "unsigned-artifact-digest": "${{ needs.build.outputs.artifact-digest }}"})
+        handoff = workflow["jobs"]["macos-handoff"]
+        self.assertEqual(handoff["needs"], ["build", "sign"])
+        self.assertEqual(handoff["if"], "${{ inputs.sign }}")
+        self.assertEqual(handoff["permissions"], {"contents": "read", "actions": "read"})
+        self.assertEqual(len(handoff["steps"]), 5)
+        self.assertEqual([step.get("run") for step in handoff["steps"][-3:]], [
+            "python3 .github/scripts/signed_windows.py", "bash .github/scripts/native.sh build",
+            "bash .github/scripts/native.sh merge"])
+        self.assertNotIn("secrets.", (ROOT / ".github/workflows/windows-signing-canary.yml").read_text())
+
+    def test_release_requires_signed_main_artifact_before_macos_publication(self):
+        release = load("release.yml")
+        self.assertEqual(release["permissions"], {})
+        jobs = release["jobs"]
+        self.assertIn('GITHUB_REF', jobs["version"]["steps"][0]["run"])
+        self.assertIn('refs/heads/main', jobs["version"]["steps"][0]["run"])
+        build, sign, mac = jobs["build-windows"], jobs["sign-windows"], jobs["build-macos"]
+        self.assertEqual(build["permissions"], {"contents": "read"})
+        self.assertEqual(build["outputs"], {
+            "artifact-id": "${{ steps.unsigned.outputs.artifact-id }}",
+            "artifact-digest": "${{ steps.unsigned.outputs.artifact-digest }}"})
+        self.assertEqual(sign["needs"], "build-windows")
+        self.assertEqual(sign["permissions"],
+                         {"contents": "read", "actions": "read", "id-token": "write"})
+        self.assertEqual(sign["uses"], "miyako/4d-windows-signing/.github/workflows/"
+                         "sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4")
+        self.assertEqual(sign["with"], {
+            "unsigned-artifact-id": "${{ needs.build-windows.outputs.artifact-id }}",
+            "unsigned-artifact-digest": "${{ needs.build-windows.outputs.artifact-digest }}"})
+        self.assertEqual(mac["needs"], ["version", "build-windows", "sign-windows"])
+        handoff = next(step for step in mac["steps"]
+                       if step.get("run") == "python3 .github/scripts/signed_windows.py")
+        self.assertEqual(handoff["env"], {
+            "GH_TOKEN": "${{ github.token }}",
+            "UNSIGNED_ARTIFACT_ID": "${{ needs.build-windows.outputs.artifact-id }}",
+            "UNSIGNED_ARTIFACT_DIGEST": "${{ needs.build-windows.outputs.artifact-digest }}",
+            "SIGNED_ARTIFACT_ID": "${{ needs.sign-windows.outputs.signed-artifact-id }}",
+            "SIGNED_ARTIFACT_DIGEST": "${{ needs.sign-windows.outputs.signed-artifact-digest }}"})
+        self.assertLess(mac["steps"].index(handoff),
+                        next(i for i, step in enumerate(mac["steps"])
+                             if step.get("run") == "bash .github/scripts/native.sh merge"))
+
+    def test_release_context_guard_rejects_nonmain_or_nonmanual(self):
+        guard = load("release.yml")["jobs"]["version"]["steps"][0]["run"]
+        for ref, event, expected in (("refs/heads/main", "workflow_dispatch", 0),
+                                     ("refs/heads/feature", "workflow_dispatch", 1),
+                                     ("refs/tags/v1.0.5", "workflow_dispatch", 1),
+                                     ("refs/heads/main", "push", 1)):
+            with self.subTest(ref=ref, event=event):
+                result = subprocess.run(["bash", "-e", "-c", guard], capture_output=True,
+                                        env={**os.environ, "GITHUB_REF": ref,
+                                             "GITHUB_EVENT_NAME": event})
+                self.assertEqual(result.returncode, expected)
 
     def test_original_test_trigger_topology_and_all_original_commands_exact(self):
         before, after = load("test.yml", True), load("test.yml")
@@ -127,14 +186,16 @@ class WorkflowTests(unittest.TestCase):
 
     def test_original_native_commands_and_outputs_are_not_reinvented(self):
         before, after = load("release.yml", True), load("release.yml")
-        self.assertEqual(list(before["jobs"]), list(after["jobs"]))
-        for name, job in after["jobs"].items():
+        self.assertEqual(set(after["jobs"]), set(before["jobs"]) | {"sign-windows"})
+        for name in before["jobs"]:
+            job = after["jobs"][name]
             self.assertEqual(job["runs-on"], before["jobs"][name]["runs-on"])
-            self.assertEqual(job.get("needs"), before["jobs"][name].get("needs"))
+            if name != "build-macos":
+                self.assertEqual(job.get("needs"), before["jobs"][name].get("needs"))
         mac_before = before["jobs"]["build-macos"]["steps"]
         mac_after = after["jobs"]["build-macos"]["steps"]
         get = lambda steps, name: next(step for step in steps if step.get("name") == name)
-        for name in ("download windows binaries", "import Developer ID certificate"):
+        for name in ("import Developer ID certificate",):
             self.assertEqual(get(mac_after, name), get(mac_before, name))
         credentials = get(mac_before, "store notarytool credentials")["run"]
         self.assertEqual(get(mac_after, "store notarytool credentials")["run"],
@@ -159,9 +220,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("codesign --verify --deep --strict", native_shell)
         self.assertEqual(str(native.WINDOWS),
                          "CLD2/CLD2-test/Plugins/CLD2/Contents/Windows64/CLD2.4DX")
-        self.assertEqual(get(after["jobs"]["build-windows"]["steps"], "upload windows binaries")["with"],
-                         {"name": "windows-binaries", "path": str(native.WINDOWS),
-                          "if-no-files-found": "error"})
+        self.assertEqual(get(after["jobs"]["build-windows"]["steps"],
+                             "Upload unsigned Windows plugin")["with"],
+                         {"name": "windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}",
+                          "path": str(native.WINDOWS), "if-no-files-found": "error",
+                          "retention-days": "1"})
 
     def test_generated_paths_closed_families_no_broad_exemption(self):
         for path in ("CLD2/cmake-build/CMakeCache.txt",
