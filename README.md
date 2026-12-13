@@ -1,10 +1,27 @@
 # CLD2
 
-A 4D plugin that wraps [Google's Compact Language Detector 2 (CLD2)](https://github.com/CLD2Owners/cld2) for automatic language detection. Pass any text and get back a structured object with the detected language, confidence info, and top-3 language candidates.
+Language detection for 4D. Give it any text, get the language back as an object.
+
+CLD2 is a native wrapper around Google's [Compact Language Detector 2](https://github.com/CLD2Owners/cld2). Detection runs entirely offline, in-process, with no external data files or network calls.
+
+```4d
+$result:=CLD2("Bonjour tout le monde")
+// $result.language     = "fr"
+// $result.languageName = "FRENCH"
+// $result.reliable     = True
+```
+
+## Features
+
+- Detects **83 languages** out of the box
+- Tells you whether the result is **reliable**, and returns the **top 3 candidates** with percentage shares for mixed-language text
+- Native performance, no network access
+- Universal macOS bundle (arm64 + x86_64) and Windows x64 in a single download
 
 ## Requirements
 
 - 4D v21.1 or later
+- macOS 10.13 or later, or Windows (x64)
 
 ## Installation
 
@@ -12,22 +29,22 @@ Download the latest release from the [Releases](../../releases) page.
 
 ### macOS & Windows (single download)
 
-1. Download the `.zip` from the release
-2. Extract to get the `CLD2.bundle` folder
-3. Copy the `.bundle` into your 4D application's **Plugins** folder (or your database's **Plugins** folder)
+The release ZIP contains a universal `CLD2.bundle` that includes the Windows `.4DX` plugin.
+
+1. Download `CLD2-X.Y.Z.zip` from the release
+2. Extract it to get the `CLD2.bundle` folder
+3. Copy `CLD2.bundle` into your database's **Plugins** folder (or your 4D application's **Plugins** folder)
 4. Restart 4D
 
 ### macOS only (notarized DMG)
 
 1. Download the `.dmg` from the release
-2. Mount it and copy the `.bundle` into your **Plugins** folder
+2. Mount it and copy the `CLD2.bundle` into your **Plugins** folder
 3. Restart 4D
 
-## Commands
+## Command reference
 
 ### `CLD2`
-
-Detects the language of the given text and returns a structured object.
 
 ```4d
 $result:=CLD2($text)
@@ -38,54 +55,63 @@ $result:=CLD2($text)
 | `$text` | Text | in | The text to analyze |
 | `$result` | Object | return | Detection results |
 
+If `$text` is empty, an empty object is returned.
+
 **Return object properties:**
 
 | Property | Type | Description |
 |---|---|---|
-| `language` | Text | ISO 639-1 code (e.g. `"en"`, `"fr"`, `"ja"`) |
-| `languageName` | Text | Full name (e.g. `"ENGLISH"`) |
-| `reliable` | Boolean | `True` if detection is confident |
-| `textBytes` | Integer | Bytes of text analyzed |
-| `languages` | Collection | Top 3 candidates with `code`, `name`, `percent` |
+| `language` | Text | Most probable language code, lowercase (e.g. `"en"`, `"fr"`, `"ja"`; `"zh"` / `"zh-Hant"` for Chinese; `"un"` if undetermined) |
+| `languageName` | Text | Upper-case English name (e.g. `"ENGLISH"`, `"CHINESE_T"`, `"Unknown"`) |
+| `reliable` | Boolean | `True` if CLD2 is confident the top language is correct |
+| `textBytes` | Integer | Bytes of letter text used for scoring (punctuation, digits and markup are excluded) |
+| `languages` | Collection | Top 3 candidates, most probable first; each has `code` (Text), `name` (Text) and `percent` (Integer, approximate share of the text from 0 to 100) |
 
-**Example:**
+**Notes:**
+
+- Detection works best on at least ~200 characters (about two sentences). Very short strings, lists of proper names or part numbers can be misdetected — check `reliable` before acting on the result.
+- For mixed-language text, `languages` shows the split, e.g. 80% English and 20% French.
+- Unused candidate slots are filled with `"un"` (`Unknown`) at 0%.
+
+## Examples
+
+Basic detection:
 
 ```4d
 $result:=CLD2("This is a test in English")
-// $result.language = "en"
-// $result.languageName = "ENGLISH"
-// $result.reliable = True
 
-$result:=CLD2("これは日本語のテストです")
-// $result.language = "ja"
+If ($result.reliable)
+	ALERT("Language: "+$result.languageName)
+End if
 ```
 
-## Building from Source
+Mixed-language text, showing every candidate:
 
-Python 3 is required for validated, file-only bundle cleanup during the macOS
-CMake post-build step. The native CMake generators and output layout are
-unchanged.
+```4d
+$result:=CLD2("Le chat est sur la table. The cat is on the table.")
 
-```bash
-git clone --recursive https://github.com/miyako/4d-plugin-CLD2.git
-cd 4d-plugin-CLD2/CLD2
-mkdir cmake-build && cd cmake-build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-cmake --build .
+For each ($lang; $result.languages)
+	// $lang.code, $lang.name, $lang.percent
+End for each
 ```
 
-## Maintaining releases
+Empty input:
 
-Run **Bump version** manually on a branch to change root `VERSION` only, then
-run the independent zero-input **Build** workflow on the resulting commit.
-Build creates a new tag, release, ZIP, and DMG only when that version has no
-existing tag or draft/published release. It never replaces existing assets.
-`VERSION` controls archive/release names; `CLD2/Info.plist` has independent
-static short/build metadata (`1.0.0`/`1.0.0`) and is not changed by Bump.
+```4d
+$result:=CLD2("")
+// $result = {} (empty object)
+```
 
-See [.github/README.md](.github/README.md) for guards, partial-publication
-recovery, and the full offline regression/lint commands.
+## Supported languages
+
+CLD2 detects these 83 languages:
+
+Afrikaans, Albanian, Arabic, Armenian, Azerbaijani, Basque, Belarusian, Bengali, Bihari, Bulgarian, Catalan, Cebuano, Cherokee, Croatian, Czech, Chinese (simplified), Chinese (traditional), Danish, Dhivehi, Dutch, English, Estonian, Finnish, French, Galician, Ganda, Georgian, German, Greek, Gujarati, Haitian Creole, Hebrew, Hindi, Hmong, Hungarian, Icelandic, Indonesian, Inuktitut, Irish, Italian, Javanese, Japanese, Kannada, Khmer, Kinyarwanda, Korean, Lao, Latvian, Limbu, Lithuanian, Macedonian, Malay, Malayalam, Maltese, Marathi, Nepali, Norwegian, Oriya, Persian, Polish, Portuguese, Punjabi, Romanian, Russian, Scots Gaelic, Serbian, Sinhalese, Slovak, Slovenian, Spanish, Swahili, Swedish, Syriac, Tagalog, Tamil, Telugu, Thai, Turkish, Ukrainian, Urdu, Vietnamese, Welsh, Yiddish.
+
+## Development
+
+Building from source and the release process are documented in [DEVELOPMENT.md](DEVELOPMENT.md). CI and release guards are documented in [.github/README.md](.github/README.md).
 
 ## License
 
-CLD2 is licensed under the [Apache License 2.0](https://github.com/CLD2Owners/cld2/blob/master/LICENSE).
+The plugin wrapper is [MIT licensed](LICENSE). The bundled CLD2 library is licensed under the [Apache License 2.0](https://github.com/CLD2Owners/cld2/blob/master/LICENSE).
