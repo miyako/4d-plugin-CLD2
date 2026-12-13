@@ -110,7 +110,7 @@ Afrikaans, Albanian, Arabic, Armenian, Azerbaijani, Basque, Belarusian, Bengali,
 
 ## Development
 
-Building from source and the release process are documented in [DEVELOPMENT.md](DEVELOPMENT.md). CI and release guards are documented in [.github/README.md](.github/README.md).
+Building from source and the release process are documented in [DEVELOPMENT.md](DEVELOPMENT.md). CI and release guards are documented in [RELEASE.md](RELEASE.md).
 
 ## License
 

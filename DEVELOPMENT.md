@@ -85,7 +85,7 @@ existing tag or draft/published release. It never replaces existing assets.
 `VERSION` controls archive/release names; `CLD2/Info.plist` has independent
 static short/build metadata (`1.0.0`/`1.0.0`) and is not changed by Bump.
 
-See [.github/README.md](.github/README.md) for guards, partial-publication
+See [RELEASE.md](RELEASE.md) for guards, partial-publication
 recovery, and the full offline regression/lint commands.
 
 ## License
