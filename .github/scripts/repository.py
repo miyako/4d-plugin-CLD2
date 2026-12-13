@@ -12,7 +12,7 @@ DEPENDENCIES = ("4D-Plugin-SDK", "cld2-src")
 
 
 def run(*args, input=None, env=None):
-    return subprocess.run(args, input=input, env=env, text=True, check=True,
+    return subprocess.run(args, input=input, env=env, text=True, encoding="utf-8", check=True,
                           stdout=subprocess.PIPE).stdout.rstrip("\n")
 
 
