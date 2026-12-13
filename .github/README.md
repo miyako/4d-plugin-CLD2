@@ -72,6 +72,20 @@ deployment target 10.13, output roots, and artifact paths:
   `Contents/Resources/manifest.json`, `Contents/Windows64/CLD2.4DX`,
   and `Contents/_CodeSignature/CodeResources`.
 
+## Nonpublishing Windows signing canary
+
+`windows-signing-canary.yml` is a separate manual, main-only workflow. It uses
+the same Windows build script with pinned recursive submodules and uploads only
+`CLD2.4DX`. The `sign` input defaults to false for an unsigned build-only run.
+When explicitly enabled, it passes that upload's ID and digest to the pinned
+shared signer. It does not publish a release or change the existing Build
+workflow. Enable signing only after the exact caller and artifact have been
+enrolled in central policy; a subject-probe success alone does not grant
+authorization. Inspect the returned signed artifact and evidence before
+considering release integration.
+
+## Build validation
+
 The only approved native CMake change replaces whole-bundle
 `remove_directory` in macOS POST_BUILD with prevalidated exact generated-file
 cleanup. The helper also cleans only the proven CMake output families before
