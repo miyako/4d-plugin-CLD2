@@ -3,8 +3,7 @@ name: Build
 on:
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 env:
   PRODUCT_NAME: CLD2
@@ -21,10 +20,19 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.set.outputs.tag }}
       version: ${{ steps.set.outputs.version }}
     steps:
+      - name: Require manual main release
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" || "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
+            echo "Releases require a manual dispatch on main" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -42,6 +50,11 @@ jobs:
     name: Build Windows (x64)
     needs: version
     runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact-digest: ${{ steps.unsigned.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,17 +66,33 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/native.ps1
 
-      - name: upload windows binaries
-        uses: actions/upload-artifact@v4
+      - name: Upload unsigned Windows plugin
+        id: unsigned
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: windows-binaries
+          name: windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: CLD2/CLD2-test/Plugins/CLD2/Contents/Windows64/CLD2.4DX
           if-no-files-found: error
+          retention-days: 1
+
+  sign-windows:
+    needs: build-windows
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: miyako/4d-windows-signing/.github/workflows/sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4
+    with:
+      unsigned-artifact-id: ${{ needs.build-windows.outputs.artifact-id }}
+      unsigned-artifact-digest: ${{ needs.build-windows.outputs.artifact-digest }}
 
   build-macos:
     name: Build macOS, package, sign, notarize & release
-    needs: [version, build-windows]
+    needs: [version, build-windows, sign-windows]
     runs-on: macos-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,11 +106,14 @@ jobs:
           EVENT_SHA: ${{ github.sha }}
         run: python3 .github/scripts/release.py preflight --sha "$EVENT_SHA"
 
-      - name: download windows binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-binaries
-          path: winbuild
+      - name: Verify and install same-run signed Windows plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNSIGNED_ARTIFACT_ID: ${{ needs.build-windows.outputs.artifact-id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.build-windows.outputs.artifact-digest }}
+          SIGNED_ARTIFACT_ID: ${{ needs.sign-windows.outputs.signed-artifact-id }}
+          SIGNED_ARTIFACT_DIGEST: ${{ needs.sign-windows.outputs.signed-artifact-digest }}
+        run: python3 .github/scripts/signed_windows.py
 
       - name: import Developer ID certificate
         env:

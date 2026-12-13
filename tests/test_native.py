@@ -34,6 +34,7 @@ class NativeTests(GitFixture):
         self.env.update(
             PATH=str(self.tools), NATIVE_LOG=str(self.log), OFFLINE_CHECKOUT=str(self.local),
             GITHUB_SHA=self.sha, EVENT_SHA=self.sha, GH_TOKEN="offline-fixture",
+            GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
             GITHUB_REPOSITORY="miyako/4d-plugin-CLD2", GITHUB_OUTPUT=str(self.root / "output"),
             GITHUB_ENV=str(self.root / "env"), GH_STATE=str(self.state),
             GH_LOG=str(self.api_log), GH_BARE_ORIGIN=str(self.bare),
@@ -64,10 +65,11 @@ class NativeTests(GitFixture):
         env = {**self.env, "OFFLINE_CHECKOUT": str(checkout), **(extra or {})}
         for job in ("version", "build-macos"):
             for step in self.jobs[job]["steps"]:
-                if step.get("uses", "").startswith("actions/download-artifact@"):
+                if step.get("run") == "python3 .github/scripts/signed_windows.py":
                     path = checkout / native.DOWNLOAD
                     path.parent.mkdir(exist_ok=True)
                     path.write_bytes(b"fresh Windows fixture")
+                    continue
                 if "run" not in step:
                     continue
                 self.assertNotIn("${{", step["run"])
