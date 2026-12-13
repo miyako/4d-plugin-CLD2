@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 from unittest.mock import patch
 
 from helper_support import GitFixture, cwd
@@ -11,6 +12,24 @@ import repository
 
 
 class CheckoutTests(ReleaseCLI, GitFixture):
+    def test_checkout_verification_decodes_git_paths_as_utf8_under_legacy_locale(self):
+        dependency = self.local / "4D-Plugin-SDK"
+        (dependency / "caf\u00e9.c").write_bytes(b"dependency source\n")
+        self.git("-C", "4D-Plugin-SDK", "add", ".")
+        self.git("-C", "4D-Plugin-SDK", "commit", "--quiet", "-m", "UTF-8 dependency")
+        (self.local / "r\u00e9sum\u00e9.txt").write_bytes(b"root source\n")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "UTF-8 paths")
+        sha = self.git("rev-parse", "HEAD")
+        env = {**self.env, "PYTHONUTF8": "0", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "import locale, sys; locale.getencoding = lambda: 'cp1252'; "
+             "sys.path.insert(0, '.github/scripts'); "
+             "import repository; repository.verify_checkout(sys.argv[1])", sha],
+            cwd=self.local, env=env, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+
     def clone(self, name, *, scoped):
         destination = self.root / name
         env = {**self.env, "GIT_CONFIG_GLOBAL": str(self.global_config)}

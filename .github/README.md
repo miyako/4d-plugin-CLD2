@@ -109,7 +109,8 @@ every raw dependency blob. Staging, reverse staging, filters, hidden flags,
 untracked and ignored source/config/output drift all fail closed.
 Windows regular-file executable-mode differences are tolerated **only on
 Windows and only when raw bytes match**; index modes and all links/reparse
-points remain strict.
+points remain strict. NUL-delimited Git output is decoded as UTF-8 regardless
+of the runner's legacy locale, including paths in recursive dependencies.
 
 Initial checkouts must be globally clean. Final checks intentionally retain
 tracked generated dirty outputs; they never reset files to pretend the build
